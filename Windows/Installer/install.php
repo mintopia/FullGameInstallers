@@ -36,6 +36,13 @@ $setup = array(
 		'deny_from_cd' => true,
 	),
 );
+
+// Check to see if there is a LanCache server on the network
+if (lancache_exists()) {
+    // There is a LanCache server, let's update the URLs to be HTTP and remove archive.org
+    update_config_for_lancache();
+}
+
 $game = isset($argv[1]) ? $argv[1] : '';
 if (!$game || !isset($setup[$game])) die('Unknown game.');
 
@@ -497,4 +504,47 @@ function end_($reason, $code = 1) {
 //	log_('Press Enter to close this window.');
 //	fgetc(STDIN);
 	die($code);
+}
+
+/**
+ * Checks the domain 'files.oldunreal.net' to see if it resolves to an RFC 1918 IP address
+ * or not. If it does, then assume there is a LanCache instance deployed.
+ *
+ * @return bool Whether a LanCache exists or not
+ */
+function lancache_exists() {
+    $result = dns_get_record('files.oldunreal.net', DNS_A);
+    if (filter_var($result, FILTER_VALIDATE_IP,  FILTER_FLAG_NO_PRIV_RANGE)) {
+        return false;
+    }
+    log_('Found LanCache at ' . $result);
+    return true;
+}
+
+/**
+ * If we are downloading from LanCache, we need to downgrade to HTTP, we also
+ * don't want to use the archive.org URLs, as caching archive.org is not ideal.
+ */
+function update_config_for_lancache() {
+    global $setup;
+    // Iterate through all our games to update the URLs
+    foreach ($setup as $game => $config) {
+        log_("Updating URLs for ".$game);
+
+        // First step, filter out archive.org URLs
+        $isos = array_filter($config['iso'], function ($iso) {
+            return !strpos($iso, 'archive.org');
+        });
+
+        // We always want to have at least one download URL
+        if (count($isos) > 0) {
+            $setup[$game]['iso'] = $isos;
+        }
+
+        // Now downgrade the URLs to HTTP
+        $setup[$game]['iso'] = array_map(function ($iso) {
+            log_('Downgrading ' . $iso . ' to HTTP');
+            return str_replace('https://', 'http://', $iso);
+        }, $setup[$game]['iso']);
+    }
 }
